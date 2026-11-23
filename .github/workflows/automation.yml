@@ -1,0 +1,41 @@
+name: Facebook History Auto Poster
+
+on:
+  schedule:
+    # 1. প্রতিদিন সকাল ৯:৩০ AM (BD Time) = 03:30 UTC-তে ১০টি পোস্ট তৈরি হবে
+    - cron: '30 3 * * *'
+    
+    # 2. সকাল ১০:০০ AM (BD Time) থেকে প্রতি ২ ঘণ্টা পর পর ১০টি পোস্ট পাবলিশ হবে
+    # 10AM, 12PM, 2PM, 4PM, 6PM, 8PM, 10PM, 12AM, 2AM, 4AM (BDT)
+    - cron: '0 4,6,8,10,12,14,16,18,20,22 * * *'
+  workflow_dispatch: # ম্যানুয়ালি টেস্ট করার বাটন
+
+jobs:
+  run-bot:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install libraries
+        run: pip install google-genai pydantic requests
+
+      - name: Generate 10 Posts (Runs at 9:30 AM BDT)
+        if: github.event.schedule == '30 3 * * *'
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          SHEET_WEBHOOK_URL: ${{ secrets.SHEET_WEBHOOK_URL }}
+        run: python generate_posts.py
+
+      - name: Publish 1 Post (Runs every 2 hours from 10 AM BDT)
+        if: github.event.schedule != '30 3 * * *'
+        env:
+          SHEET_WEBHOOK_URL: ${{ secrets.SHEET_WEBHOOK_URL }}
+          FB_PAGE_ID: ${{ secrets.FB_PAGE_ID }}
+          FB_ACCESS_TOKEN: ${{ secrets.FB_ACCESS_TOKEN }}
+        run: python publish_post.py
