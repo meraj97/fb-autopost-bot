@@ -14,7 +14,7 @@ class HistoryPost(BaseModel):
     image_prompt: str
 
 prompt = """
-Generate 10 unique, fascinating, and lesser-known historical events or stories for an English Facebook page about history.
+Generate 6 unique, fascinating, and lesser-known historical events or stories for an English Facebook page about history.
 Rules for each item:
 1. topic: Short title of the event/story.
 2. caption: Engaging storytelling post in English (120-160 words) with a strong hook at the beginning and a thought-provoking question at the end to encourage comments.
