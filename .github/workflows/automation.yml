@@ -26,7 +26,7 @@ jobs:
         run: pip install google-genai pydantic requests
 
       - name: Generate 10 Posts (Runs at 9:30 AM BDT)
-        if: github.event.schedule == '30 3 * * *'
+        if: github.event_name == 'workflow_dispatch' || github.event.schedule == '30 3 * * *'
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           SHEET_WEBHOOK_URL: ${{ secrets.SHEET_WEBHOOK_URL }}
