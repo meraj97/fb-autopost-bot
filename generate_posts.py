@@ -1,5 +1,6 @@
 import os
 import json
+import time
 import requests
 from google import genai
 from pydantic import BaseModel
@@ -22,14 +23,23 @@ Rules for each item:
 4. image_prompt: Detailed cinematic historical scene description in English for an AI image generator. No text, letters, or watermarks in the image.
 """
 
-response = client.models.generate_content(
-    model="gemini-3.8-flash",
-    contents=prompt,
-    config={
-        "response_mime_type": "application/json",
-        "response_schema": list[HistoryPost],
-    },
-)
+response = None
+for attempt in range(1, 6):
+    try:
+        response = client.models.generate_content(
+            model="gemini-3.8-flash",
+            contents=prompt,
+            config={
+                "response_mime_type": "application/json",
+                "response_schema": list[HistoryPost],
+            },
+        )
+        break
+    except Exception as e:
+        print(f"Attempt {attempt} failed: {e}")
+        if attempt == 5:
+            raise
+        time.sleep(20 * attempt)
 
 posts_data = json.loads(response.text)
 
