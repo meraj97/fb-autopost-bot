@@ -33,6 +33,9 @@ jobs:
       - name: Publish 1 Post (Runs every 4 hours)
         if: github.event.schedule == '0 4,8,12,16,20,0 * * *'
         env:
+          env:
+          FB_PAGE_ID: ${{ secrets.FB_PAGE_ID }}
           FB_ACCESS_TOKEN: ${{ secrets.FB_ACCESS_TOKEN }}
           SHEET_WEBHOOK_URL: ${{ secrets.SHEET_WEBHOOK_URL }}
+          
         run: python publish_post.py
