@@ -8,11 +8,13 @@ from pydantic import BaseModel
 client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
 SHEET_WEBHOOK = os.environ["SHEET_WEBHOOK_URL"]
 
+
 class HistoryPost(BaseModel):
     topic: str
     caption: str
     hashtags: str
     image_prompt: str
+
 
 prompt = """
 Generate 6 unique, fascinating, and lesser-known historical events or stories for an English Facebook page about history.
@@ -23,12 +25,13 @@ Rules for each item:
 4. image_prompt: Detailed cinematic historical scene description in English for an AI image generator. No text, letters, or watermarks in the image.
 """
 
+# gemini-2.5-flash ar available na (404), tai baad deya hoyeche.
+# Flash-Lite model gulo kom load-e thake, tai fallback hishebe rakha hoyeche.
 MODELS = [
     "gemini-3.8-flash",
     "gemini-3.7-flash",
-    "gemini-3.6-flash",
-    "gemini-3.5-flash",
-    "gemini-2.5-flash",
+    "gemini-3.5-flash-lite",
+    "gemini-3.1-flash-lite",
 ]
 
 response = None
@@ -47,7 +50,9 @@ for model_name in MODELS:
             break
         except Exception as e:
             print(f"{model_name} attempt {attempt} failed: {e}")
-            time.sleep(15 * attempt)
+            if "404" in str(e):
+                break  # model nai, retry kore lav nai
+            time.sleep(30 * attempt)  # 30s, 60s, 90s
     if response is not None:
         break
 
@@ -55,9 +60,10 @@ if response is None:
     raise RuntimeError("All Gemini models failed")
 
 posts_data = json.loads(response.text)
+print(f"Generated {len(posts_data)} posts")
 
-res = requests.post(SHEET_WEBHOOK, json={
-    "action": "add_batch",
-    "posts": posts_data
-})
-print("Saved to Google Sheet:", res.text)
+res = requests.post(
+    SHEET_WEBHOOK,
+    json={"action": "add_batch", "posts": posts_data},
+    timeout=60,
+)
