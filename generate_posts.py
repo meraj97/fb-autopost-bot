@@ -23,23 +23,36 @@ Rules for each item:
 4. image_prompt: Detailed cinematic historical scene description in English for an AI image generator. No text, letters, or watermarks in the image.
 """
 
+MODELS = [
+    "gemini-3.8-flash",
+    "gemini-3.7-flash",
+    "gemini-3.6-flash",
+    "gemini-3.5-flash",
+    "gemini-2.5-flash",
+]
+
 response = None
-for attempt in range(1, 6):
-    try:
-        response = client.models.generate_content(
-            model="gemini-3.8-flash",
-            contents=prompt,
-            config={
-                "response_mime_type": "application/json",
-                "response_schema": list[HistoryPost],
-            },
-        )
+for model_name in MODELS:
+    for attempt in range(1, 4):
+        try:
+            print(f"Trying {model_name} (attempt {attempt})")
+            response = client.models.generate_content(
+                model=model_name,
+                contents=prompt,
+                config={
+                    "response_mime_type": "application/json",
+                    "response_schema": list[HistoryPost],
+                },
+            )
+            break
+        except Exception as e:
+            print(f"{model_name} attempt {attempt} failed: {e}")
+            time.sleep(15 * attempt)
+    if response is not None:
         break
-    except Exception as e:
-        print(f"Attempt {attempt} failed: {e}")
-        if attempt == 5:
-            raise
-        time.sleep(20 * attempt)
+
+if response is None:
+    raise RuntimeError("All Gemini models failed")
 
 posts_data = json.loads(response.text)
 
