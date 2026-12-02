@@ -2,11 +2,13 @@ name: Facebook History Auto Poster
 
 on:
   schedule:
-    # 1. প্রতিদিন সকাল ৯:৩০ AM (BDT) = 03:30 UTC-তে ৬টি পোস্ট তৈরি হবে
+    # প্রতিদিন সকাল ৯:৩০ AM (BDT) = 03:30 UTC-তে ৬টি পোস্ট তৈরি হবে
     - cron: '30 3 * * *'
-    # 2. প্রতি ৪ ঘণ্টা পরপর (10AM, 2PM, 6PM, 10PM, 2AM, 6AM BDT) ১টি করে পোস্ট পাবলিশ হবে
+    # Backup generate: দুপুর ১২:৩০ PM (BDT), প্রথমটা fail করলে
+    - cron: '30 6 * * *'
+    # প্রতি ৪ ঘণ্টা পরপর ১টি করে পোস্ট পাবলিশ হবে
     - cron: '0 4,8,12,16,20,0 * * *'
-  workflow_dispatch: # ম্যানুয়ালি টেস্ট করার বাটন
+  workflow_dispatch:
 
 jobs:
   run-bot:
@@ -23,18 +25,17 @@ jobs:
       - name: Install libraries
         run: pip install google-genai pydantic requests
 
-      - name: Generate 6 Posts (Runs at 9:30 AM BDT)
-        if: github.event_name == 'workflow_dispatch' || github.event.schedule == '30 3 * * *'
+      - name: Generate 6 Posts
+        if: github.event_name == 'workflow_dispatch' || github.event.schedule == '30 3 * * *' || github.event.schedule == '30 6 * * *'
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           SHEET_WEBHOOK_URL: ${{ secrets.SHEET_WEBHOOK_URL }}
         run: python generate_posts.py
 
-      - name: Publish 1 Post (Runs every 4 hours)
+      - name: Publish 1 Post
         if: github.event_name == 'workflow_dispatch' || github.event.schedule == '0 4,8,12,16,20,0 * * *'
         env:
           FB_PAGE_ID: ${{ secrets.FB_PAGE_ID }}
           FB_ACCESS_TOKEN: ${{ secrets.FB_ACCESS_TOKEN }}
           SHEET_WEBHOOK_URL: ${{ secrets.SHEET_WEBHOOK_URL }}
-          
         run: python publish_post.py
