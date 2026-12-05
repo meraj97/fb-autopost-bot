@@ -1,4 +1,4 @@
-# FB History Bot
+# FB Autopost Bot
 
 An automated Facebook Page poster for history content. It uses **GitHub Actions** as the scheduler, **Gemini** to write the posts, a **Google Sheet** as the post queue, **Pollinations** to generate images, and the **Facebook Graph API** to publish.
 
