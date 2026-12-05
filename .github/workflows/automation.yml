@@ -35,6 +35,7 @@ jobs:
       - name: Publish 1 Post
         if: github.event_name == 'workflow_dispatch' || github.event.schedule == '0 4,8,12,16,20,0 * * *'
         env:
+          POLLINATIONS_KEY: ${{ secrets.POLLINATIONS_KEY }}
           FB_PAGE_ID: ${{ secrets.FB_PAGE_ID }}
           FB_ACCESS_TOKEN: ${{ secrets.FB_ACCESS_TOKEN }}
           SHEET_WEBHOOK_URL: ${{ secrets.SHEET_WEBHOOK_URL }}
