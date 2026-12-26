@@ -1,95 +1,125 @@
+"""Publish one queued post, with a generated image, to the Facebook Page."""
+import base64
 import os
 import time
-import base64
-import urllib.parse
+
 import requests
 
-SHEET_WEBHOOK = os.environ["SHEET_WEBHOOK_URL"]
-PAGE_ID = os.environ["FB_PAGE_ID"]
-ACCESS_TOKEN = os.environ["FB_ACCESS_TOKEN"]
+from sheet import call_sheet
 
-CF_ACCOUNT_ID = os.environ.get("CF_ACCOUNT_ID", "").strip()
-CF_API_TOKEN = os.environ.get("CF_API_TOKEN", "").strip()
-POLLINATIONS_KEY = os.environ.get("POLLINATIONS_KEY", "").strip()
+GRAPH_URL = "https://graph.facebook.com/v26.0"
+CLOUDFLARE_MODEL = "@cf/black-forest-labs/flux-1-schnell"
+IMAGE_ATTEMPTS = 2
+POST_FIELDS = ("caption", "hashtags", "image_prompt")
+
+
+def env(name):
+    # GitHub Actions passes a missing secret as an empty string.
+    value = os.environ.get(name, "").strip()
+    if not value:
+        raise RuntimeError(f"{name} is not set")
+    return value
 
 
 def image_from_cloudflare(prompt):
-    """Cloudflare Workers AI (FLUX.1 schnell) - free, watermark nai."""
-    url = (
-        f"https://api.cloudflare.com/client/v4/accounts/{CF_ACCOUNT_ID}"
-        f"/ai/run/@cf/black-forest-labs/flux-1-schnell"
-    )
-    r = requests.post(
-        url,
-        headers={"Authorization": f"Bearer {CF_API_TOKEN}"},
+    """Cloudflare Workers AI (FLUX.1 schnell): free daily allocation, no watermark."""
+    response = requests.post(
+        f"https://api.cloudflare.com/client/v4/accounts/{env('CF_ACCOUNT_ID')}/ai/run/{CLOUDFLARE_MODEL}",
+        headers={"Authorization": f"Bearer {env('CF_API_TOKEN')}"},
         json={"prompt": prompt, "steps": 4},
         timeout=120,
     )
-    r.raise_for_status()
-    data = r.json()
+    response.raise_for_status()
+    data = response.json()
     if not data.get("success"):
         raise ValueError(f"Cloudflare error: {data.get('errors')}")
     return base64.b64decode(data["result"]["image"])
 
 
-def image_from_pollinations(prompt):
-    """Fallback."""
-    encoded = urllib.parse.quote(prompt)
-    url = (
-        f"https://image.pollinations.ai/prompt/{encoded}"
-        f"?width=1024&height=1024&model=flux&nologo=true"
-    )
-    headers = {}
-    if POLLINATIONS_KEY:
-        headers["Authorization"] = f"Bearer {POLLINATIONS_KEY}"
-    r = requests.get(url, headers=headers, timeout=90)
-    r.raise_for_status()
-    if not r.headers.get("Content-Type", "").startswith("image/"):
-        raise ValueError(f"Image na, pelam: {r.headers.get('Content-Type')}")
-    return r.content
-
-
 def get_image(prompt):
-    providers = []
-    if CF_ACCOUNT_ID and CF_API_TOKEN:
-        providers.append(("Cloudflare", image_from_cloudflare))
-    providers.append(("Pollinations", image_from_pollinations))
-
-    for name, fn in providers:
-        for attempt in range(1, 3):
-            try:
-                print(f"Image: {name} (attempt {attempt})")
-                return fn(prompt)
-            except Exception as e:
-                print(f"{name} attempt {attempt} failed: {e}")
+    for attempt in range(1, IMAGE_ATTEMPTS + 1):
+        print(f"Image: Cloudflare (attempt {attempt})")
+        try:
+            return image_from_cloudflare(prompt)
+        except Exception as e:
+            print(f"Cloudflare attempt {attempt} failed: {e}")
+            if attempt < IMAGE_ATTEMPTS:
                 time.sleep(10)
-    raise RuntimeError("All image providers failed")
+    raise RuntimeError("Could not generate an image")
 
 
-# 1. Google Sheet থেকে ১টি pending post নেওয়া
-res = requests.post(SHEET_WEBHOOK, json={"action": "get_next"}, timeout=30).json()
+def check_page_token(page_id, token):
+    """Fail before a post leaves the queue if the Page token no longer works."""
+    try:
+        body = requests.get(
+            f"{GRAPH_URL}/me",
+            params={"fields": "id", "access_token": token},
+            timeout=30,
+        ).json()
+    except (requests.RequestException, ValueError) as e:
+        # str(e) can contain the URL, and the URL contains the token
+        raise RuntimeError(f"Could not reach Facebook: {type(e).__name__}") from None
+    if "error" in body:
+        raise RuntimeError(f"Facebook rejected FB_ACCESS_TOKEN: {body['error'].get('message')}")
+    if body.get("id") != page_id:
+        raise RuntimeError("FB_ACCESS_TOKEN is not the Page token of FB_PAGE_ID")
 
-if not res.get("found"):
-    print("No pending posts found.")
-    exit(0)
 
-caption = res["caption"]
-hashtags = res["hashtags"]
-image_prompt = res["image_prompt"]
+def requeue(post):
+    """get_next already marked the post as used, so add it again for a later run."""
+    call_sheet("add_batch", posts=[{key: post.get(key, "") for key in ("topic", *POST_FIELDS)}])
+    print("Post returned to the queue")
 
-# 2. ছবি তৈরি
-image_bytes = get_image(image_prompt)
 
-# 3. Facebook Page-এ পোস্ট
-fb_url = f"https://graph.facebook.com/v21.0/{PAGE_ID}/photos"
-payload = {
-    "caption": f"{caption}\n\n{hashtags}",
-    "access_token": ACCESS_TOKEN,
-}
-files = {"source": ("post_image.jpg", image_bytes, "image/jpeg")}
+def publish(page_id, token, caption, image):
+    """Return the post id. Raises ValueError only if Facebook definitely refused the post."""
+    unknown = "Facebook gave no clear answer, so the post may be live. Check the Page."
+    try:
+        response = requests.post(
+            f"{GRAPH_URL}/{page_id}/photos",
+            data={"caption": caption, "access_token": token},
+            files={"source": ("post_image.jpg", image, "image/jpeg")},
+            timeout=90,
+        )
+        body = response.json()
+    except requests.RequestException as e:
+        raise RuntimeError(f"{unknown} ({type(e).__name__})") from None
+    if response.status_code >= 500:
+        raise RuntimeError(f"{unknown} (HTTP {response.status_code})")
+    if "error" in body:
+        raise ValueError(f"Facebook API error: {body['error']}")
+    return body.get("post_id") or body["id"]
 
-fb_res = requests.post(fb_url, data=payload, files=files, timeout=90).json()
-print("Published to Facebook:", fb_res)
 
-if "error" in fb_res:
-    raise RuntimeError(f"Facebook API Error: {fb_res['error']}")
+def main():
+    # Check everything that can be checked before taking a post off the queue.
+    page_id, token = env("FB_PAGE_ID"), env("FB_ACCESS_TOKEN")
+    env("CF_ACCOUNT_ID"), env("CF_API_TOKEN")
+    check_page_token(page_id, token)
+
+    post = call_sheet("get_next")
+    if not post.get("found"):
+        print("No pending posts found.")
+        return
+    missing = [field for field in POST_FIELDS if not post.get(field)]
+    if missing:
+        # Not requeued: it would fail the same way every time.
+        raise RuntimeError(f"Skipped a broken row, missing: {', '.join(missing)}")
+
+    try:
+        image = get_image(post["image_prompt"])
+    except Exception:
+        requeue(post)
+        raise
+
+    caption = f"{post['caption']}\n\n{post['hashtags']}"
+    try:
+        post_id = publish(page_id, token, caption, image)
+    except ValueError:
+        requeue(post)
+        raise
+    print("Published to Facebook:", post_id)
+
+
+if __name__ == "__main__":
+    main()

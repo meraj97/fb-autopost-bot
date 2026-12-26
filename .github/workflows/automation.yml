@@ -2,43 +2,82 @@ name: Facebook History Auto Poster
 
 on:
   schedule:
-    # প্রতিদিন সকাল ৯:৩০ AM (BDT) = 03:30 UTC-তে ৬টি পোস্ট তৈরি হবে
-    - cron: '30 3 * * *'
-    # Backup generate: দুপুর ১২:৩০ PM (BDT), প্রথমটা fail করলে
-    - cron: '30 6 * * *'
-    # প্রতি ৪ ঘণ্টা পরপর ১টি করে পোস্ট পাবলিশ হবে
-    - cron: '0 4,8,12,16,20,0 * * *'
+    - cron: '30 3 * * *'               # 9:30 AM BDT: generate 6 posts
+    - cron: '30 6 * * *'               # 12:30 PM BDT: generate again only if the first run failed
+    - cron: '0 4,8,12,16,20,0 * * *'   # every 4 hours: publish 1 post
   workflow_dispatch:
+    inputs:
+      task:
+        description: What to run (publish posts to the live Page)
+        type: choice
+        options: [generate, publish, both]
+        default: generate
+
+permissions:
+  contents: read
+
+concurrency:
+  # one group per task, so a waiting publish run is never replaced by a generate run
+  group: autopost-${{ inputs.task || github.event.schedule }}
+
+env:
+  TASK: ${{ inputs.task || (github.event.schedule == '0 4,8,12,16,20,0 * * *' && 'publish') || 'generate' }}
 
 jobs:
   run-bot:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: '3.11'
 
       - name: Install libraries
-        run: pip install google-genai pydantic requests
+        run: pip install -r requirements.txt
+
+      # A small cache entry marks the day as done, so the backup run does not add 6 more posts.
+      - name: Get today's date
+        id: today
+        run: |
+          echo "date=$(TZ=Asia/Dhaka date +%F)" >> "$GITHUB_OUTPUT"
+          date > generated.txt
+
+      - name: Check if today's posts exist
+        id: done
+        if: env.TASK == 'generate' && github.event_name == 'schedule'
+        uses: actions/cache/restore@v6
+        with:
+          path: generated.txt
+          key: generated-${{ steps.today.outputs.date }}
+          lookup-only: true
 
       - name: Generate 6 Posts
-        if: github.event_name == 'workflow_dispatch' || github.event.schedule == '30 3 * * *' || github.event.schedule == '30 6 * * *'
+        id: generate
+        if: env.TASK != 'publish' && steps.done.outputs.cache-hit != 'true'
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           SHEET_WEBHOOK_URL: ${{ secrets.SHEET_WEBHOOK_URL }}
         run: python generate_posts.py
 
+      - name: Mark today as done
+        if: steps.generate.outcome == 'success'
+        uses: actions/cache/save@v6
+        with:
+          path: generated.txt
+          key: generated-${{ steps.today.outputs.date }}
+
       - name: Publish 1 Post
-        if: github.event_name == 'workflow_dispatch' || github.event.schedule == '0 4,8,12,16,20,0 * * *'
+        if: env.TASK != 'generate'
         env:
           FB_PAGE_ID: ${{ secrets.FB_PAGE_ID }}
           FB_ACCESS_TOKEN: ${{ secrets.FB_ACCESS_TOKEN }}
           SHEET_WEBHOOK_URL: ${{ secrets.SHEET_WEBHOOK_URL }}
           CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
           CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
-          POLLINATIONS_KEY: ${{ secrets.POLLINATIONS_KEY }}
         run: python publish_post.py
